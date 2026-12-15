@@ -6,12 +6,25 @@
 // (like forms.js), so `this` is the app. Every interpolated value is escaped.
 class ModalUi {
     // The Activity dialog's filters: an event's `kind` and its label.
+    // The events a card's foot shows (AmneziaApp.serverFootHtml), lan-dash's alerts and
+    // clears, with their verdict.
+    static FOOT_EVENTS = {
+        'client.old_config': 'bad', 'client.maybe_blocked': 'warn', 'client.recovered': 'ok',
+        'health.problem': 'bad', 'health.clear': 'ok', 'egress.change': 'warn',
+    };
+
     static ACTIVITY_KINDS = [['all', 'All'], ['change', 'Changes'], ['session', 'Sessions'], ['health', 'Health'], ['auth', 'Sign-ins']];
 
-    // The code box every view uses; it follows the theme like the rest of the page.
+    // The code box every view uses: a well, following the theme like the rest of the page.
     /** @this {AmneziaApp} */
     codeBoxHtml(text, id) {
-        return `<pre id="${id}" class="max-h-[60vh] overflow-auto rounded-lg border border-gray-400 bg-gray-100 text-gray-900 dark:border-gray-900 dark:bg-gray-900 dark:text-gray-100 p-4 text-xs leading-5 font-mono whitespace-pre">${this.escapeHtml(text)}</pre>`;
+        return `<pre id="${id}" class="well rounded-lg max-h-[60vh] overflow-auto p-4 font-mono text-[11.5px] leading-[1.55] whitespace-pre text-gray-900 dark:text-[#e5e7eb]">${this.escapeHtml(text)}</pre>`;
+    }
+
+    // "18:55:38": a 24 h clock, whatever the browser's locale.
+    static clock(d) {
+        const two = (n) => String(n).padStart(2, '0');
+        return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
     }
 
     // Showing the QR hands the config out: the server records it (POST .../issued),
@@ -38,7 +51,7 @@ class ModalUi {
                 The one handed out${issuedOn ? ` on ${safe(issuedOn)}` : ''} no longer matches. Scan or download it again.</p>`
             : '';
         const box = window.Ui.openDialog(`
-            ${window.Ui.dialogHeader(safe(config.client_name || client.name), `<span class="font-mono">${safe(client.client_ip)}</span> · ${safe(server.name)} · ${safe(server.protocol)}`)}
+            ${window.Ui.dialogHeader(safe(config.client_name || client.name), `${window.ServerUi.addr(client.client_ip, safe)} · ${safe(server.name)} · ${safe(server.protocol)}`)}
             <div id="qrModal" class="px-5 pb-5 flex flex-col items-center gap-4">
                 ${notice}
                 <div class="rounded-xl bg-white p-3 border border-gray-400 dark:border-[#475569]">
@@ -51,11 +64,11 @@ class ModalUi {
                     <button type="button" class="btn btn-secondary" data-qr="download">${icon('download')}Download .conf</button>
                     <button type="button" class="btn btn-ghost" data-qr="image">${icon('image')}QR image</button>
                 </div>
-                <details class="help w-full text-sm text-gray-800 dark:text-[#d7dee9]">
+<details class="help w-full text-sm text-gray-900 dark:text-[#e5e7eb]">
                     <summary class="font-medium">VPN link (contains the private key)</summary>
                     <div class="mt-2">${this.codeBoxHtml(ModalUi.vpnLink(config.clean_config), 'vpnLinkText')}</div>
                 </details>
-                <details class="help w-full text-sm text-gray-800 dark:text-[#d7dee9]">
+                <details class="help w-full text-sm text-gray-900 dark:text-[#e5e7eb]">
                     <summary class="font-medium">Config text</summary>
                     <div class="mt-2">${this.codeBoxHtml(config.clean_config, 'configText')}</div>
                 </details>
@@ -127,7 +140,7 @@ class ModalUi {
         const old = d.verdict === 'old_config';
         const t = ModalUi.diagnosisText(d);
         const cc = String(d.country || '').toUpperCase();
-        const from = `${t.host ? ` from <span class="font-mono">${safe(t.host)}</span>` : ''}${cc ? ` (${window.ServerUi.flag(cc)} ${safe(cc)})` : ''}`;
+        const from = `${t.host ? ` from ${window.ServerUi.addr(t.host, safe)}` : ''}${cc ? ` (${window.ServerUi.flag(cc)} ${safe(cc)})` : ''}`;
         const handshakes = (n) => `${n} handshake${n === 1 ? '' : 's'}`;
         const lastDone = t.lastHandshake ? `Last completed handshake ${safe(t.lastHandshake)}.` : 'It has never completed a handshake.';
         const evidence = old
@@ -147,14 +160,14 @@ class ModalUi {
                 <tbody>${t.rows.map(([label, device, expected, differs]) => `
                     <tr class="border-t border-gray-200 dark:border-[#334155]"${differs ? ' data-differs' : ''}>
                         <th scope="row" class="py-1.5 pr-3 text-left font-medium">${safe(label)}</th>
-                        <td class="py-1.5 pr-3 font-mono${differs ? ' font-semibold text-red-700 dark:text-[#fca5a5]' : ''}">${safe(device)}</td>
+                        <td class="py-1.5 pr-3 font-mono${differs ? ' font-semibold text-red-700 dark:text-[#f87171]' : ''}">${safe(device)}</td>
                         <td class="py-1.5 font-mono">${safe(expected)}</td>
                     </tr>`).join('')}</tbody>
             </table>
             <p class="rounded-lg border px-3 py-2 callout-red"><strong class="font-semibold">Re-import its config:</strong> showing the QR is not enough.</p>` : '';
         window.Ui.openDialog(`
-            ${window.Ui.dialogHeader(`${kind.label} · ${safe(client.name)}`, `<span class="font-mono">${safe(client.client_ip)}</span> · ${safe(server.name)} · ${safe(server.protocol)}`)}
-            <div class="px-5 pb-5 flex flex-col gap-3 text-sm text-gray-800 dark:text-[#d7dee9]" data-diagnosis="${safe(d.verdict)}">
+            ${window.Ui.dialogHeader(`${kind.label} · ${safe(client.name)}`, `${window.ServerUi.addr(client.client_ip, safe)} · ${safe(server.name)} · ${safe(server.protocol)}`)}
+            <div class="px-5 pb-5 flex flex-col gap-3 text-sm text-gray-900 dark:text-[#e5e7eb]" data-diagnosis="${safe(d.verdict)}">
                 <p data-diagnosis="evidence">${evidence}</p>
                 ${changed}
                 ${table}
@@ -165,7 +178,7 @@ class ModalUi {
             </div>`, { size: 'max-w-lg' });
     }
 
-    // A diagnosis in words, for the dialog. Times read "23:55" today, else "3 Oct, 23:55";
+    // A diagnosis in words, for the dialog. Times read "23:55" today, else "3 Oct 23:55";
     // `items` are the evidence's "S1 31 (server 40)", `rows` the parameter table's: S1 and
     // H1 always, trailers and the key when either side has one or they differ.
     static diagnosisText(d) {
@@ -173,7 +186,7 @@ class ModalUi {
             const n = Number(ts);
             if (!ts || !Number.isFinite(n)) return '';
             const stamp = window.ServerUi.stamp(n);
-            return new Date(n * 1000).toDateString() === new Date().toDateString() ? stamp.split(', ')[1] : stamp;
+            return new Date(n * 1000).toDateString() === new Date().toDateString() ? stamp.split(' ')[2] : stamp;
         };
         const endpoint = String(d.endpoint || '');
         const host = (endpoint.match(/^\[(.+)\]:\d+$/) || endpoint.match(/^([^:]+):\d+$/) || [null, endpoint])[1];
@@ -248,7 +261,7 @@ class ModalUi {
                 const lines = Array.isArray(data?.lines) ? data.lines : [];
                 logEl.textContent = lines.join('\n') || 'No log lines yet.';
                 logEl.scrollTop = logEl.scrollHeight;
-                if (tsEl) tsEl.textContent = `updated ${new Date().toLocaleTimeString()}`;
+                if (tsEl) tsEl.textContent = `updated ${ModalUi.clock(new Date())}`;
             } catch (error) {
                 logEl.textContent = `Failed to load logs: ${error?.message || error}`;
                 if (tsEl) tsEl.textContent = 'update failed';
@@ -278,15 +291,15 @@ class ModalUi {
                 `<span class="font-mono">${safe(server.interface)}</span> · ${count} client${count === 1 ? '' : 's'} · ${server.status === 'running' ? 'live, every 7 s' : 'stopped'}`)}
             <div class="px-5 pb-5 flex flex-col gap-3">
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="inline-flex rounded-lg border border-gray-400 p-0.5 dark:border-[#3b4a60]" role="radiogroup" aria-label="Range">
-                        ${['1h', '6h', '24h'].map((r) => `<button type="button" role="radio" data-range="${r}" class="h-7 px-3 rounded-md text-xs font-medium">${r.replace('h', ' h')}</button>`).join('')}
+                    <div class="seg" role="radiogroup" aria-label="Range">
+                        ${['1h', '6h', '24h'].map((r) => `<button type="button" role="radio" data-range="${r}">${r.replace('h', ' h')}</button>`).join('')}
                     </div>
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs ${C.text2}">
                         <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-0.5 rounded-full ${C.dKey}"></span>Download, to the devices</span>
                         <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-0.5 rounded-full ${C.uKey}"></span>Upload, from the devices</span>
                     </div>
                 </div>
-                <p id="trafficSummary" class="text-sm text-gray-800 dark:text-[#d7dee9]">Loading…</p>
+                <p id="trafficSummary" class="text-sm text-gray-900 dark:text-[#e5e7eb]">Loading…</p>
                 <div id="trafficBlock" class="relative select-none"></div>
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-300 dark:border-[#334155]">
                     <p id="trafficSince" class="text-xs ${C.muted} max-w-xl"></p>
@@ -347,11 +360,7 @@ class ModalUi {
     /** @this {AmneziaApp} */
     renderTrafficRange(view) {
         /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#dialog [data-range]')).forEach((button) => {
-            const on = button.dataset.range === view.range;
-            button.setAttribute('aria-checked', String(on));
-            button.className = `h-7 px-3 rounded-md text-xs font-medium ${on
-                ? 'bg-gray-200 text-gray-900 dark:bg-[#334155] dark:text-white'
-                : 'text-gray-700 hover:bg-gray-100 dark:text-[#bac5d4] dark:hover:bg-[#273449]'}`;
+            button.setAttribute('aria-checked', String(button.dataset.range === view.range)); // .seg draws it
         });
     }
 
@@ -396,9 +405,9 @@ class ModalUi {
                 </div>
                 ${this.trafficRows(view).map(({ client }) => `
                     <div class="${cols} gap-y-1 items-center -mx-2 px-2 py-1.5 rounded-md cursor-pointer" data-traffic-client="${safe(client.id)}" title="Show this client's share; click to keep it">
-                        <span class="flex items-center gap-2 min-w-0"><span data-traffic-dot class="w-2.5 h-2.5 rounded-full flex-none"></span><span class="text-sm font-medium text-sky-700 dark:text-[#7dd3fc] truncate">${safe(client.name)}</span></span>
+                        <span class="flex items-center gap-2 min-w-0"><span data-traffic-dot class="w-2 h-2 rounded-full flex-none"></span><span class="text-sm font-semibold text-sky-700 dark:text-[#60a5fa] truncate">${safe(client.name)}</span></span>
                         <span data-traffic-presence class="order-3 sm:order-none col-span-2 sm:col-span-1 h-3"></span>
-                        <span data-traffic-total class="flex flex-col text-xs font-mono tabular-nums text-right whitespace-nowrap text-gray-800 dark:text-[#d7dee9]"></span>
+                        <span data-traffic-total class="flex flex-col text-xs tabular-nums text-right whitespace-nowrap text-gray-700 dark:text-[#bac5d4]"></span>
                     </div>`).join('') || `<p class="py-2 text-sm ${C.text2}">No clients.</p>`}
             </div>
             <div id="trafficCross" class="absolute top-0 w-px bg-gray-500/70 dark:bg-[#94a3b8]/70 pointer-events-none" hidden></div>
@@ -457,8 +466,8 @@ class ModalUi {
             if (!row) return;
             row.querySelector('[data-traffic-total]').innerHTML = `<span>↓ ${bytes(total.down)}</span><span>↑ ${bytes(total.up)}</span>`;
             const on = window.ServerUi.isOnline(server, client, (server.traffic || {})[client.id], (x) => this.isClientActiveFromTraffic(x));
-            row.querySelector('[data-traffic-dot]').className = `w-2.5 h-2.5 rounded-full flex-none ${client.suspended ? 'bg-amber-400'
-                : on ? 'bg-green-500' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#64748b]'}`;
+            row.querySelector('[data-traffic-dot]').className = `w-2 h-2 rounded-full flex-none ${client.suspended ? 'bg-amber-500'
+                : on ? 'bg-green-500 dark:bg-[#16a34a]' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]'}`;
         });
         const sinceEl = document.getElementById('trafficSince');
         if (sinceEl) {
@@ -596,14 +605,16 @@ class ModalUi {
             .map((r) => ({ name: r.client.name, d: r.down[i] || 0, u: r.up[i] || 0 }))
             .filter((r) => r.d + r.u > 0.0005)
             .sort((a, b) => b.d + b.u - (a.d + a.u));
+        // In the page tooltip's look (.tip): the time dimmed, the values bold.
         tip.innerHTML = `
-            <div class="min-w-[12.5rem] rounded-lg border border-gray-300 bg-white px-3 py-2 shadow-lg text-xs dark:border-[#334155] dark:bg-[#111827]">
-                <div class="mb-1 font-medium ${C.text2}">${hhmm(t[i])}${sel ? ` · ${safe(sel.client.name)}` : ''}</div>
-                ${noData ? `<div class="${C.muted}">No data</div>` : `
-                <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.dKey}"></span><strong class="font-semibold tabular-nums ${C.text}">${rate(dv || 0)}</strong><span class="${C.muted}">download</span></div>
-                <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.uKey}"></span><strong class="font-semibold tabular-nums ${C.text}">${rate(uv || 0)}</strong><span class="${C.muted}">upload</span></div>`}
-                ${!sel && per.length ? `<div class="mt-1.5 pt-1.5 border-t border-gray-200 dark:border-[#334155] grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 gap-y-0.5 tabular-nums">
-                    ${per.map((r) => `<span class="truncate text-gray-800 dark:text-[#d7dee9]">${safe(r.name)}</span><span class="text-right ${C.text2}">↓ ${rateNum(r.d)}</span><span class="text-right ${C.text2}">↑ ${rateNum(r.u)}</span>`).join('')}
+            <div class="tip min-w-[12.5rem]">
+                <div class="mb-1 opacity-70">${hhmm(t[i])}${sel ? ` · ${safe(sel.client.name)}` : ''}</div>
+                ${noData ? '<div class="opacity-70">No data</div>' : `
+                <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.dKey}"></span><strong class="font-semibold tabular-nums">${rate(dv || 0)}</strong><span class="opacity-70">download</span></div>
+                <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.uKey}"></span><strong class="font-semibold tabular-nums">${rate(uv || 0)}</strong><span class="opacity-70">upload</span></div>`}
+                ${!sel && per.length ? `<div class="my-1.5 border-t border-current opacity-20"></div>
+                <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 gap-y-0.5 tabular-nums">
+                    ${per.map((r) => `<span class="truncate">${safe(r.name)}</span><strong class="text-right font-semibold">↓ ${rateNum(r.d)}</strong><strong class="text-right font-semibold">↑ ${rateNum(r.u)}</strong>`).join('')}
                 </div>` : ''}
             </div>`;
         dotDown.hidden = dotUp.hidden = noData;
@@ -626,7 +637,7 @@ class ModalUi {
             ${window.Ui.dialogHeader('Activity', '<span id="activitySub">loading…</span>')}
             <div class="px-5 pb-5 flex flex-col gap-3">
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="inline-flex rounded-lg border border-gray-400 p-0.5 dark:border-[#3b4a60]" role="radiogroup" aria-label="Kind">
+                    <div class="seg" role="radiogroup" aria-label="Kind">
                         ${ModalUi.ACTIVITY_KINDS.map(([kind, label]) => `<button type="button" role="radio" data-activity-kind="${kind}">${label}</button>`).join('')}
                     </div>
                     <select id="activityServer" class="field sm:w-56" aria-label="Server"></select>
@@ -709,11 +720,8 @@ class ModalUi {
             const on = kind === view.kind;
             const count = kind === 'all' ? ofServer.length : ofServer.filter((e) => e.kind === kind).length;
             const label = ModalUi.ACTIVITY_KINDS.find(([k]) => k === kind)[1];
-            button.setAttribute('aria-checked', String(on));
-            button.className = `h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap ${on
-                ? 'bg-gray-200 text-gray-900 dark:bg-[#334155] dark:text-white'
-                : 'text-gray-700 hover:bg-gray-100 dark:text-[#bac5d4] dark:hover:bg-[#273449]'}`;
-            button.innerHTML = `${label}<span class="hidden sm:inline ml-1 tabular-nums opacity-70">${count}</span>`;
+            button.setAttribute('aria-checked', String(on)); // .seg draws it; the pressed one's count at full strength
+            button.innerHTML = `${label}<span class="hidden sm:inline ml-1 tabular-nums${on ? '' : ' opacity-70'}">${count}</span>`;
         });
 
         // The servers there are now and any only the events still name (deleted ones);
@@ -764,15 +772,15 @@ class ModalUi {
         const days = Math.round((start(new Date()) - start(at)) / 86400000);
         if (days === 0) return 'Today';
         if (days === 1) return 'Yesterday';
-        return window.ServerUi.stamp(at.getTime() / 1000).split(',')[0];
+        return window.ServerUi.stamp(at.getTime() / 1000).split(' ').slice(0, 2).join(' '); // "3 Dec"
     }
 
     /** @this {AmneziaApp} */
     activityRowHtml(e, at) {
         const safe = (v) => this.escapeHtml(v ?? '');
         const [icon, tone, title, detail] = this.activityText(e);
-        const two = (n) => String(n).padStart(2, '0');
-        const clock = `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+        const clock = ModalUi.clock(at);
+        const full = `${at.getDate()} ${window.ServerUi.MONTHS[at.getMonth()]} ${at.getFullYear()} ${clock}`; // "3 Dec 2026 18:55:38"
         return `
             <li class="flex items-start gap-3 py-2 border-b border-gray-200 last:border-b-0 dark:border-[#334155]" data-activity-seq="${Number(e.seq)}" data-activity-event="${safe(e.event)}">
                 <span class="flex-none mt-0.5 w-7 h-7 rounded-full flex items-center justify-center ${tone}">${window.Ui.icon(icon, 'w-3.5 h-3.5')}</span>
@@ -780,7 +788,7 @@ class ModalUi {
                     <p class="text-sm text-gray-900 dark:text-[#e5e7eb] break-words">${title}</p>
                     ${detail ? `<p class="text-xs text-gray-700 dark:text-[#bac5d4] break-words">${detail}</p>` : ''}
                 </div>
-                <time datetime="${safe(e.ts)}" title="${safe(at.toLocaleString())}" class="flex-none text-xs tabular-nums text-gray-600 dark:text-[#98a6ba]">${clock}</time>
+                <time datetime="${safe(e.ts)}" title="${safe(full)}" class="flex-none text-xs tabular-nums text-gray-600 dark:text-[#98a6ba]">${clock}</time>
             </li>`;
     }
 
@@ -792,17 +800,17 @@ class ModalUi {
         const d = e.detail || {};
         const tones = {
             change: 'bg-sky-100 text-sky-700 dark:bg-[#0c2a3d] dark:text-[#7dd3fc]',
-            good: 'bg-green-100 text-green-700 dark:bg-[#052e16] dark:text-[#86efac]',
+            good: 'pill-ok',
             quiet: 'bg-gray-100 text-gray-600 dark:bg-[#273449] dark:text-[#bac5d4]',
-            warn: 'bg-amber-100 text-amber-800 dark:bg-[#451a03] dark:text-[#fcd34d]',
+            warn: 'pill-warn',
             net: 'bg-indigo-100 text-indigo-700 dark:bg-[#1e1b4b] dark:text-[#a5b4fc]',
-            bad: 'bg-red-100 text-red-600 dark:bg-[#3b1219] dark:text-[#fca5a5]',
+            bad: 'pill-bad',
         };
-        const name = (v) => `<span class="font-semibold">${safe(v)}</span>`;
+        // Names by kind, as on the cards: a server's in ink, a client's blue.
+        const server = e.server ? `<span class="font-semibold text-gray-900 dark:text-[#f1f5f9]">${safe(e.server)}</span>` : 'a server';
+        const client = e.client ? `<span class="font-semibold text-sky-700 dark:text-[#60a5fa]">${safe(e.client)}</span>` : 'a client';
         const mono = (v) => `<span class="font-mono">${safe(v)}</span>`;
         const muted = (v) => `<span class="text-gray-600 dark:text-[#98a6ba]"> · ${safe(v)}</span>`;
-        const server = e.server ? name(e.server) : 'a server';
-        const client = e.client ? name(e.client) : 'a client';
         const onServer = e.server ? muted(e.server) : '';
         const value = (v) => {
             if (v === true) return 'on';
@@ -810,11 +818,13 @@ class ModalUi {
             if (v === null || v === undefined || v === '') return 'none';
             return Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v);
         };
+        // An address in its colour (ServerUi.addrClass); "none" plain.
+        const ip = (v) => (typeof v === 'string' && v ? window.ServerUi.addr(v, safe) : mono(value(v)));
         const changes = (Array.isArray(d.changes) ? d.changes : []).map((c) => ('old' in c || 'new' in c)
             ? `${safe(c.field)} ${mono(value(c.old))} → ${mono(value(c.new))}` : safe(c.field)).join(' · ');
         const duration = (s) => (s < 60 ? `${Math.max(0, Math.round(s))} s` : window.ServerUi.uptime(s));
         const bytes = window.ServerUi.bytes;
-        const where = d.endpoint ? `${mono(d.endpoint)}${d.country ? ` ${window.ServerUi.flag(d.country)} ${safe(d.country)}` : ''}` : '';
+        const where = d.endpoint ? `${window.ServerUi.flagHtml(d.country)}${ip(d.endpoint)}${d.country ? ` ${safe(d.country)}` : ''}` : '';
         const from = where ? `from ${where} · ` : '';
         const count = (n, noun) => `${Number(n) || 0} ${noun}${Number(n) === 1 ? '' : 's'}`;
         const table = {
@@ -847,12 +857,31 @@ class ModalUi {
             'health.problem': ['alert', tones.warn, 'Health check failing', safe(d.problem)],
             'health.clear': ['check', tones.good, 'Health problem cleared', safe(d.problem)],
             'egress.change': ['globe', tones.net, `Egress IP of ${server} changed`,
-                `${mono(value(d.old))} → ${mono(value(d.new))}${d.label ? ` · ${safe(d.label)}` : ''}`],
+                `${ip(d.old)} → ${ip(d.new)}${d.label ? ` · ${safe(d.label)}` : ''}`],
             'auth.fail': ['lock', tones.bad, `Failed sign-in${Number(d.count) > 1 ? `, ${Number(d.count)} times` : ''}`,
-                `from ${mono(d.address)} · ${d.user === null || d.user === undefined ? 'no user' : `user ${mono(d.user)}`}`],
+                `from ${ip(d.address)} · ${d.user === null || d.user === undefined ? 'no user' : `user ${mono(d.user)}`}`],
         };
         const [icon, tone, title, detail = changes] = table[e.event] || ['dots', tones.quiet, safe(e.event)];
         return [icon, tone, title, detail];
+    }
+
+    // A card's foot line: [verdict, words] for one of FOOT_EVENTS, without the server's
+    // name (the card is its own); every value escaped.
+    /** @this {AmneziaApp} */
+    footEventText(e) {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const d = e.detail || {};
+        const client = `<span class="font-semibold text-sky-700 dark:text-[#60a5fa]">${safe(e.client || 'a client')}</span>`;
+        const ip = (v) => (typeof v === 'string' && v ? window.ServerUi.addr(v, safe) : 'none');
+        const words = {
+            'client.old_config': `${client} is trying with an old config`,
+            'client.maybe_blocked': `${client} may be blocked`,
+            'client.recovered': `${client} connects again`,
+            'health.problem': safe(d.problem),
+            'health.clear': `cleared: ${safe(d.problem)}`,
+            'egress.change': `egress ${ip(d.old)} → ${ip(d.new)}`,
+        }[e.event] || safe(e.event);
+        return [ModalUi.FOOT_EVENTS[e.event] || 'off', words];
     }
 
     // The server's .conf as the panel generated it. It holds the server's private key.
