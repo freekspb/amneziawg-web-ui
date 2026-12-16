@@ -7,7 +7,7 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-Current version: **2.9.1**
+Current version: **2.10**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -27,8 +27,8 @@ docker run -d --name amnezia-web-ui \
   freekspb/amneziawg-web-ui:latest
 ```
 
-Open `http://<host>:8080` (`admin` / `changeme`), change the password in **⚙ → Access**,
-add a server. The first server gets port 51820; publish a UDP port for each further
+Open `http://<host>:8080` (`admin` / `changeme`), change the password (**⚙ → Access →
+Change password**), add a server. The first server gets port 51820; publish a UDP port for each further
 one. Compose and variables: [Docker Deployment](#-docker-deployment).
 
 ## ✨ Features
@@ -40,10 +40,12 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - Live traffic per client; graphs for 1 h, 6 h, 24 h; server totals
 - Re-import marks for outdated configs
 - Old config / Maybe blocked: why a device can't connect (experimental)
+- What needs a look at the top; a verdict (✓ ⚠ ✗) and the last alert on each server
 - Activity log, also in `docker logs`
 - Docker health check on drift
 - Split tunnelling, DNS endpoint, NAT, LAN blocking
 - Panel settings (sign-in, log levels, GeoIP and its provider) in **⚙**; any can be pinned by a variable
+- Every Internet address: its flag, place and owner on hover or tap
 - No CDN, dark theme, phone width
 
 ## 🩺 Connection analyzer (experimental)
@@ -102,7 +104,8 @@ clients deleted since still count.
 Activity lists what happened, newest first: changes to servers, clients and settings
 (old → new, never a key), clients online and offline, Old config / Maybe blocked and
 recovery, health problems, egress changes, failed sign-ins. Open it from the header's
-clock button, or a server's ⋯ for that server alone. The last ~1000 are kept in memory;
+clock button, or a server's ⋯ or the foot of its card (its last alert) for that server
+alone. The last ~1000 are kept in memory;
 each is also a JSON line in `docker logs` ([Logging](#-logging)).
 
 ## 📊 Obfuscation Parameters
@@ -198,7 +201,7 @@ An invalid value is logged and ignored.
 | Variable | Default | Setting |
 |----------|---------|---------|
 | `NGINX_USER` / `NGINX_PASSWORD` | `admin` / `changeme` | The Basic Auth sign-in, stored hashed in `/etc/amnezia/.htpasswd`; see [Security](#security) |
-| `ENABLE_GEOIP` | `1` | Country and city of endpoint, public and egress IPs (asks ipapi.co) |
+| `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co) |
 | `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers. ⚙ → Privacy can test it and shows how it has answered |
 | `AWG_LOG_LEVEL` | `error` | The VPN daemon's log: `off`, `error`, `debug` |
 | `LOG_LEVEL` | `INFO` | The web panel's log, and which requests nginx logs |
@@ -378,6 +381,7 @@ API with your cached credential.
 | GET | `/api/servers` | everything the page shows: servers with live status, their clients and each client's traffic (bytes and bit/s over the last 7 s, endpoint, handshake age, `diagnosis`), and a running server's `totals` since its interface came up (`received_bytes`, `sent_bytes`, `since`) |
 | GET | `/api/events` | live updates, a Server-Sent Events stream: `traffic_update` (every 7 s per running server: its time `at`, the same per-client shape as `traffic` above, and its `totals`), `server_status` (after a start or stop), `activity` (each new event, as in `/api/activity`), `ping` (every 15 s when idle) |
 | GET | `/api/activity` | the Activity events kept in memory: `{"events": [...newest first], "since": "<boot time>"}` |
+| GET | `/api/geo/<ip>` | where a public address is and who holds it: `{"ip", "place", "country_code", "owner"}` (GeoIP's cache or one lookup) |
 | GET | `/api/servers/<id>/traffic?range=1h\|6h\|24h` | the traffic history per client, in bit/s: every 7 s for `1h` (the default), per minute for `6h` and `24h`; `null` where there is no data; totals in bytes; `since`, when the history started |
 | POST | `/api/servers` | create (`name` required; `protocol`, `port`, `subnet`, `mtu`, `dns`, `endpoint_host`, `auto_start`, `enable_nat`, `block_lan_cidrs`, `connection_analyzer`, `transport_params`, `client_defaults`) |
 | DELETE | `/api/servers/<id>` | delete server and its clients |
@@ -467,10 +471,10 @@ The panel is exposed on its port behind HTTP Basic Auth.
 > proxy of your own.
 
 A new volume signs in with `admin` / `changeme`, and the panel shows a **Default
-password** banner until it is changed in **⚙ → Access** (the current password is
-required). It is stored hashed (SHA-512 crypt) in `/etc/amnezia/.htpasswd` and survives
+password** warning at the top until it is changed with **Change password** (there or in
+**⚙ → Access**; the current password is required). It is stored hashed (SHA-512 crypt) in `/etc/amnezia/.htpasswd` and survives
 image updates; other browsers are asked for the new one. `NGINX_PASSWORD` pins it
-instead (the field turns read-only), which also works as a recovery: set it, restart,
+instead (its fields turn read-only), which also works as a recovery: set it, restart,
 sign in, remove it.
 
 > [!NOTE]

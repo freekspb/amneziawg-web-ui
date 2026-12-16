@@ -68,7 +68,8 @@ function check(label, condition, detail) {
         toggles.join(' ') === 'light:light dark:dark', toggles);
 
     // One request draws the page: the servers carry their clients and traffic; then each
-    // running server's last hour, once, for the charts. (The live-update stream,
+    // running server's last hour, once, for the charts, and the Activity ring, once, for
+    // the cards' foot lines and the open health problems. (The live-update stream,
     // /api/events, is opened once too, and loads no data itself.)
     const apiRequests = [];
     const recordApi = (r) => { if (new URL(r.url()).pathname.startsWith('/api/')) apiRequests.push(new URL(r.url()).pathname); };
@@ -78,10 +79,11 @@ function check(label, condition, detail) {
     page.off('request', recordApi);
     const runningIds = await page.evaluate(() => amneziaApp.lastServers.filter((s) => s.status === 'running').map((s) => s.id).sort());
     const historyRequests = apiRequests.filter((u) => /^\/api\/servers\/[^/]+\/traffic$/.test(u)).sort();
-    check('a page load asks /api/servers once, and each running server\'s last hour once',
+    check('a page load asks /api/servers and /api/activity once, and each running server\'s last hour once',
         apiRequests.filter((u) => u === '/api/servers').length === 1 && apiRequests.filter((u) => u === '/api/events').length === 1
+            && apiRequests.filter((u) => u === '/api/activity').length === 1
             && JSON.stringify(historyRequests) === JSON.stringify(runningIds.map((id) => `/api/servers/${id}/traffic`))
-            && apiRequests.every((u) => ['/api/servers', '/api/system/status', '/api/events'].includes(u) || historyRequests.includes(u)),
+            && apiRequests.every((u) => ['/api/servers', '/api/system/status', '/api/events', '/api/activity'].includes(u) || historyRequests.includes(u)),
         apiRequests);
 
     // Telemetry patches the rows in place: buttons, focus and an open menu survive.
@@ -120,6 +122,38 @@ function check(label, condition, detail) {
     check('modals.js and forms.js loaded and installed', await page.evaluate(() =>
         typeof window.ModalUi === 'function' && typeof window.FormUi === 'function'
         && typeof amneziaApp.openServerSettings === 'function' && typeof amneziaApp.showServerLogs === 'function'));
+    // The page's own tooltip (2.10): the real mouse rests on a titled button and #tip shows
+    // its title, which waits in data-title-text meanwhile (so the browser's own does not
+    // show too); away, the tip goes and the title is back.
+    const tipState = () => page.evaluate(() => {
+        const tip = document.getElementById('tip');
+        const button = document.getElementById('settingsBtn');
+        return { shown: !tip.hidden, text: tip.textContent, title: button.getAttribute('title'), aside: button.dataset.titleText ?? null };
+    });
+    const gear = await (await page.$('#settingsBtn')).boundingBox();
+    await page.mouse.move(gear.x + gear.width / 2 - 2, gear.y + gear.height / 2);
+    await page.mouse.move(gear.x + gear.width / 2, gear.y + gear.height / 2, { steps: 2 });
+    await new Promise((r) => setTimeout(r, 500));
+    const over = await tipState();
+    await page.mouse.move(5, 5); // the page's margin: no title there
+    await new Promise((r) => setTimeout(r, 100));
+    const away = await tipState();
+    check('the tooltip: a rest on a titled button shows its title in #tip, set aside meanwhile; away, gone and put back',
+        over.shown && over.text === 'Panel settings' && !over.title && over.aside === 'Panel settings'
+            && !away.shown && away.title === 'Panel settings' && away.aside === null, { over, away });
+    // An address is coloured by its value: private, CGNAT, loopback and link-local teal
+    // (a port, a prefix, brackets or a v4-mapped v6 aside), anything else violet.
+    const addrTable = {
+        '10.0.0.1': 'lan', '172.16.5.4': 'lan', '172.32.0.1': 'net', '192.168.1.5:51820': 'lan', '100.64.1.1': 'lan',
+        '100.128.0.1': 'net', '127.0.0.1': 'lan', '169.254.1.1': 'lan', '8.8.8.8': 'net', '[fd00::1]:51820': 'lan',
+        'fe80::1': 'lan', '::1': 'lan', '0:0:0:0:0:0:0:1': 'lan', '[::ffff:192.168.1.5]:51820': 'lan', '2001:db8::1': 'net',
+        'example.com': 'net', '10.10.0.0/24': 'lan',
+    };
+    const misread = await page.evaluate((table) => Object.entries(table)
+        .filter(([value, kind]) => window.ServerUi.addrClass(value) !== `addr-${kind}`)
+        .map(([value]) => `${value}: ${window.ServerUi.addrClass(value)}`), addrTable);
+    check('addresses are coloured by their value (ServerUi.addrClass)', misread.length === 0, misread);
+
     const drawerOpen = () => page.evaluate(() => !document.getElementById('drawerRoot').hidden);
     const visible = (id) => page.evaluate((i) => {
         const el = document.getElementById(i);
@@ -284,7 +318,8 @@ function check(label, condition, detail) {
                 if (!button || button.dataset.action !== 'server-settings' || !button.querySelector('svg')) return false;
                 const [r, g, b] = getComputedStyle(button).color.match(/\d+/g).map(Number);
                 const label = `Connection analyzer ${on ? 'on' : 'off'}`;
-                return button.getAttribute('aria-label') === label && button.title === label
+                // The title may wait in data-title-text while the tooltip holds it.
+                return button.getAttribute('aria-label') === label && (button.getAttribute('title') || button.dataset.titleText) === label
                     && (on ? b - g > 60 : Math.max(r, g, b) - Math.min(r, g, b) < 40);
             };
             const out = { icons: amneziaApp.lastServers.every((s) => shows(s, !!s.connection_analyzer)) };
@@ -679,23 +714,55 @@ function check(label, condition, detail) {
     }));
 
     // Panel settings: pinned fields are read-only, a save reaches the new-server
-    // defaults, and the credential needs its repeat and the current password.
+    // defaults. The sign-in is the user name and Change password, which opens its own
+    // dialog; there the credential's fields follow `access` (NGINX_USER / NGINX_PASSWORD),
+    // not `sources`: with both variables set, the current password is read-only too.
     const settingsPinned = await page.evaluate(async () => {
         const data = await amneziaApp.getJson('/api/settings');
         await amneziaApp.openSettings();
         await new Promise((r) => setTimeout(r, 800));
-        // The credential's fields follow `access` (NGINX_USER / NGINX_PASSWORD), not `sources`:
-        // with both variables set, the current password is read-only too.
-        const credential = ['s-user', 's-password', 's-password2', 's-current'];
-        const disabled = [...document.querySelectorAll('#drawerBody input:disabled, #drawerBody select:disabled')]
-            .map((e) => e.id).filter((id) => !credential.includes(id)).sort();
+        const disabled = [...document.querySelectorAll('#drawerBody input:disabled, #drawerBody select:disabled')].map((e) => e.id).sort();
         const pinned = Object.keys(data.sources).filter((k) => data.sources[k] === 'env').map((k) => `s-${k}`).sort();
-        const current = document.getElementById('s-current').disabled === !data.access.editable;
-        return { disabled, pinned, current, banner: !document.getElementById('passwordBanner').hidden, isDefault: data.access.password_is_default };
+        const a = data.access;
+        const button = document.querySelector('#drawerBody [data-action="change-password"]');
+        const drawer = document.getElementById('s-user-name')?.textContent === a.user && button.disabled === !a.editable;
+        let dialog = !a.editable; // nothing to change: the button is off and opens nothing
+        if (a.editable) {
+            button.click();
+            await new Promise((r) => setTimeout(r, 800));
+            const off = (id) => document.getElementById(id)?.disabled;
+            dialog = off('pw-current') === false && off('pw-user') === (a.user_source === 'env')
+                && off('pw-password') === (a.password_source === 'env') && document.getElementById('pwSave').disabled;
+            window.Ui.closeDialog();
+        }
+        return { disabled, pinned, drawer, dialog, banner: !document.getElementById('passwordBanner').hidden, isDefault: a.password_is_default };
     });
-    check('settings drawer shows exactly the env-pinned fields read-only, and the banner follows the credential',
-        JSON.stringify(settingsPinned.disabled) === JSON.stringify(settingsPinned.pinned) && settingsPinned.current
+    check('settings drawer shows exactly the env-pinned fields read-only, its sign-in opens the password dialog, and the banner follows the credential',
+        JSON.stringify(settingsPinned.disabled) === JSON.stringify(settingsPinned.pinned) && settingsPinned.drawer && settingsPinned.dialog
             && settingsPinned.banner === settingsPinned.isDefault, settingsPinned);
+    // The password dialog checks as typed: the repeat here, the length on the server.
+    const passwordChecks = await page.evaluate(async () => {
+        const data = await amneziaApp.getJson('/api/settings');
+        if (data.access.password_source === 'env') return 'pinned';
+        await amneziaApp.openPasswordDialog();
+        await new Promise((r) => setTimeout(r, 500));
+        const type = async (id, v) => {
+            const el = document.getElementById(id);
+            el.value = v;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            await new Promise((r) => setTimeout(r, 700));
+        };
+        await type('pw-current', 'whatever');
+        await type('pw-password', 'short');
+        await type('pw-password2', 'short');
+        const tooShort = document.getElementById('pwChecks').textContent;
+        await type('pw-password2', 'shorter');
+        const differ = document.getElementById('pwChecks').textContent;
+        const saveOff = document.getElementById('pwSave').disabled;
+        window.Ui.closeDialog();
+        return /at least 8/.test(tooShort) && /differ/.test(differ) && saveOff ? 'checked' : JSON.stringify({ tooShort, differ, saveOff });
+    });
+    check('the password dialog checks the length (server) and the repeat as typed, and holds Save', ['checked', 'pinned'].includes(passwordChecks), passwordChecks);
     const settingsSaved = await page.evaluate(async () => {
         if (document.getElementById('s-default_port')) return 'the retired New servers section is still there';
         const level = document.getElementById('s-log_level');
@@ -766,23 +833,23 @@ function check(label, condition, detail) {
     // With NGINX_PASSWORD set (the container command in CLAUDE.md) there is nothing to
     // type into: the field must be read-only instead.
     const passwordPinned = await page.evaluate(async () => (await amneziaApp.getJson('/api/settings')).access.password_source === 'env');
-    if (passwordPinned) check('a password set by NGINX_PASSWORD is read-only in the drawer', await page.evaluate(async () => {
-        await amneziaApp.openSettings();
+    if (passwordPinned) check('a password set by NGINX_PASSWORD is read-only in the password dialog', await page.evaluate(async () => {
+        await amneziaApp.openPasswordDialog();
         await new Promise((r) => setTimeout(r, 600));
-        const readOnly = document.getElementById('s-password').disabled && document.getElementById('s-password2').disabled;
-        window.Ui.closeDrawer();
+        const readOnly = document.getElementById('pw-password').disabled && document.getElementById('pw-password2').disabled;
+        window.Ui.closeDialog();
         return readOnly;
     }));
     else check('the credential needs its repeat and the current password', await page.evaluate(async () => {
-        await amneziaApp.openSettings();
+        await amneziaApp.openPasswordDialog();
         await new Promise((r) => setTimeout(r, 600));
-        const password = document.getElementById('s-password');
+        const password = document.getElementById('pw-password');
         password.value = 'n3w-secret-1';
         password.dispatchEvent(new Event('input', { bubbles: true }));
         await new Promise((r) => setTimeout(r, 900));
-        const text = document.getElementById('checks').textContent;
-        const blocked = document.getElementById('drawerPrimary').disabled;
-        window.Ui.closeDrawer();
+        const text = document.getElementById('pwChecks').textContent;
+        const blocked = document.getElementById('pwSave').disabled;
+        window.Ui.closeDialog();
         return blocked && /repeat differ/.test(text) && /current password/.test(text);
     }));
 
